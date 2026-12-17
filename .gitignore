@@ -1,0 +1,49 @@
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables and local configuration
+.env
+.env.*
+!.env.example
+
+# Generated execution results
+runs/
+report.html
+report.json
+Work_Order_Recovery_Report.html
+
+# Local databases
+*.db
+*.sqlite*
+*.db-journal
+
+# Log files
+*.log
+
+# Test and coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files
+*.tmp
+*.bak
+*.zip
+
+# Private local materials
+.private/
