@@ -13,24 +13,29 @@ class Closure:
     asset_id: str
     status: str
     version: int
+    completion_code: str = "UNSPECIFIED"
 
     def __post_init__(self):
         if not isinstance(self.order_id, str) or not re.fullmatch(r"OS-[0-9]{3}", self.order_id):
             raise ValueError("Expected OS- followed by three digits")
         if not isinstance(self.asset_id, str) or not re.fullmatch(r"AT-[0-9]{2}", self.asset_id):
             raise ValueError("Expected AT- followed by two digits")
-        if self.status != "CLOSED" or type(self.version) is not int or self.version < 1:
-            raise ValueError("Expected a closure with a positive integer version")
+        if self.status != "CLOSED" or type(self.version) is not int or not 1 <= self.version <= 2**63 - 1:
+            raise ValueError("Expected a closure with a positive SQLite integer version")
+        if self.completion_code not in ("UNSPECIFIED", "INSPECTED", "REPAIRED", "REPLACED"):
+            raise ValueError("Unexpected completion code")
 
 
 def read_csv(stream):
     rows = csv.DictReader(stream, strict=True)
-    if rows.fieldnames != ["order_id", "asset_id", "status", "version"]:
+    base = ["order_id", "asset_id", "status", "version"]
+    if rows.fieldnames not in (base, base + ["completion_code"]):
         raise ValueError("Unexpected CSV header")
     for row in rows:
         if None in row or not re.fullmatch("[1-9][0-9]*", row.get("version") or ""):
             raise ValueError("Malformed CSV record or version")
-        yield Closure(row["order_id"], row["asset_id"], row["status"], int(row["version"]))
+        yield Closure(row["order_id"], row["asset_id"], row["status"], int(row["version"]),
+                      row.get("completion_code", "UNSPECIFIED"))
 
 
 def read_jsonl(stream):
@@ -40,7 +45,8 @@ def read_jsonl(stream):
         asset = raw["equipment"]["key"]
         if type(number) is not int or type(asset) is not int or raw["state_code"] != "C":
             raise ValueError("Invalid order, equipment or state code")
-        yield Closure(f"OS-{number:03d}", f"AT-{asset:02d}", "CLOSED", raw["order"]["revision"])
+        yield Closure(f"OS-{number:03d}", f"AT-{asset:02d}", "CLOSED", raw["order"]["revision"],
+                      raw.get("completion_code", "UNSPECIFIED"))
 
 
 def read_batch(folder, fmt, batch):

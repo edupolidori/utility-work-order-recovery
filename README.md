@@ -1,19 +1,18 @@
 # Utility work order recovery
 
-An offline Python and SQLite example of recovering a work-order transfer after its receiving process stops. A local persistent inbox accepts a second batch while the worker is down. On restart, the worker must recognize repeat deliveries without closing an order twice.
+What happens if a work order closes, the receiving process stops, and the source sends the order again with a correction? This offline Python and SQLite example distinguishes a correction from a repeat delivery and checks whether recovery closed the same order twice.
 
-The example uses **100 synthetic orders** associated with 25 fictitious assets. It runs the same workload independently from flat CSV and nested JSON Lines inputs.
+The example processes **100 synthetic orders** linked to 25 fictitious assets. CSV and nested JSON Lines represent the same workload. Each format runs in a separate local database. Read the counts per format.
 
 ## Quick start
 
-Use a current Python 3 installation with the standard SQLite module. This code uses Python 3.9 or newer. No packages, accounts, servers or network connections are needed.
-
-Extract the project first. From the folder containing `demo.py`, run the following commands.
+Use Python 3.9 or later with its standard SQLite module. The examples need no external packages, servers or accounts. In the directory containing `demo.py`, run the following commands.
 
 ### Windows
 
-```powershell
+```bat
 py -3 demo.py --open
+py -3 demo.py --case revisions --interrupt-revision before --open
 py -3 -m unittest discover -s tests -v
 ```
 
@@ -21,75 +20,86 @@ py -3 -m unittest discover -s tests -v
 
 ```sh
 python3 demo.py --open
+python3 demo.py --case revisions --interrupt-revision before --open
 python3 -m unittest discover -s tests -v
 ```
 
-Omit `--open` for terminal-only operation. The program always writes a standalone HTML report, prints its location, and saves the data used to build it. Open the report locally in a browser with JavaScript enabled for the format switch and journal filters.
+Omit `--open` to run in a terminal. The coordinator prints the path to an offline HTML report. Each run creates a new folder under `runs/`. For `--out`, choose a directory that does not yet exist.
 
-## Follow one order
+## Follow OS-056
 
-1. The first batch contains OS-001 through OS-060.
-2. The coordinator starts a worker in a separate process. By default, this worker exits abruptly immediately after committing delivery 60.
-3. While the worker is stopped, the coordinator queues OS-056 through OS-100. This includes five repeats.
-4. A new worker opens the same SQLite database and processes pending deliveries.
-5. Search for **OS-056** in the report. Its original delivery is marked **applied**. Its second delivery is marked **replay**. Only the first closure creates an effect.
+The coordinator queues OS-001 through OS-060 and starts a worker. By default the worker exits immediately after committing delivery 60. The coordinator queues OS-056 through OS-100 while the worker is down. A fresh worker uses the same database. The first five records in batch 2 repeat previous closures.
 
-| Per input format | Expected value |
-|---|---:|
-| Incoming deliveries | 105 |
-| Identical repeat deliveries | 5 |
-| Distinct orders at the destination | 100 |
-| Committed closure effects | 100 |
-| Missing, unexpected or mislinked orders | 0 |
+The `revisions` case adds a third batch. Search for **OS-056** in either report tab. Each version describes an already closed order on asset AT-06.
 
-The CSV and JSON Lines runs represent the same orders. Adding their counts would double-count the workload.
+| Delivery | Version | Completion code | Outcome | What changes |
+|---:|---:|---|---|---|
+| 56 | 3 | UNSPECIFIED | applied | Records the initial closure |
+| 61 | 3 | UNSPECIFIED | replay | Keeps the same state |
+| 106 | 4 | REPAIRED | revised | Corrects the completion code and records a new state |
+| 107 | 4 | REPAIRED | replay | Keeps the correction |
+| 108 | 3 | UNSPECIFIED | stale | Retains v4 and records the late delivery |
 
-## Experiments
+The first two rows also appear in the default run. One order can have two accepted states while its closure journal contains one entry.
 
-Replace `python3` with `py -3` on Windows. Each run uses a fresh directory. With `--out`, supply a directory that does not exist.
+| Per input format | Default run | Revisions |
+|---|---:|---:|
+| Deliveries | 105 | 108 |
+| Orders | 100 | 100 |
+| Replays | 5 | 6 |
+| Accepted corrections | 0 | 1 |
+| Stale deliveries | 0 | 1 |
+| Accepted history entries | 100 | 101 |
+| Committed closures | 100 | 100 |
+| Items requiring review | 0 | 0 |
 
-```sh
-python3 demo.py --stop 35 --boundary before
-python3 demo.py --case missing
-python3 demo.py --case wrong-asset
-python3 demo.py --case conflict
-```
+## Interrupt a correction
 
-| Experiment | Expected observation | Exit code |
+With `--case revisions`, add `--interrupt-revision before` or `--interrupt-revision after` for a second deliberate worker exit at delivery 106. The first exit still occurs in batch 1. Inspect the OS-056 sequence and the second checkpoint in the HTML report.
+
+| Second interruption | State at exit | Pending | Final state after restart |
+|---|---|---:|---|
+| Before commit 106 | v3, 100 accepted states, 100 closures | 3 | v4, 101 accepted states, 100 closures |
+| After commit 106 | v4, 101 accepted states, 100 closures | 2 | v4, 101 accepted states, 100 closures |
+
+## Other experiments
+
+Append each option to `python3 demo.py` or `py -3 demo.py`.
+
+| Options | What to check | Exit |
 |---|---|---:|
-| Normal run | 60 orders committed before restart. All 100 reconcile. | 0 |
-| Stop before commit 35 | 34 committed, 26 still pending from batch 1, then 71 pending after batch 2. All 100 reconcile. | 0 |
-| Missing | OS-100 is absent from the second batch. | 1 |
-| Wrong asset | OS-075 points to AT-99. The total still equals 100. | 1 |
-| Conflict | The second delivery of OS-056 changes the asset. The original is preserved and the conflict is reported. | 1 |
+| `--stop 35 --boundary before` | 34 committed, 26 pending from batch 1 and 71 pending after batch 2. All 100 orders reconcile. | 0 |
+| `--case missing` | OS-100 is absent. | 1 |
+| `--case wrong-asset` | OS-075 points to AT-99. Each database still contains 100 orders. | 1 |
+| `--case conflict` | A repeat of OS-056 changes its asset. The original asset remains AT-06. | 1 |
+| `--case revision-conflict` | Another v4 claims INSPECTED. OS-056 stays at v4 with REPAIRED. | 1 |
+| `--case version-gap` | Version 5 arrives while OS-056 is at v3. The worker holds v5 for review and leaves v3 intact. | 1 |
 
-The negative controls deliberately fail reconciliation. CLI usage and execution errors return 2. Exit code 73 belongs only to the first, deliberately interrupted child worker. The coordinator verifies that exit before continuing.
+Negative controls deliberately print `CHECK FAILED` and return 1. The test suite checks that they fail for the expected reasons. The coordinator returns 2 for usage or execution errors. Exit 73 belongs to an intentionally interrupted child process.
 
-## Output
-
-The default output is a new folder under `runs/`. Keep generated files outside source control.
+## Inspect a run
 
 | File | Purpose |
 |---|---|
-| `report.html` | Offline, searchable comparison of the two runs |
-| `report.json` | Run parameters, UTC timestamps, worker exits, counts, findings, versions and SHA-256 digests |
-| `A/destino_A.csv` and `B/destino_B.csv` | Final order states |
-| `A/efeitos_A.csv` and `B/efeitos_B.csv` | One row per committed closure, sourced from the effect journal |
-| `A/deliveries.csv` and `B/deliveries.csv` | All normalized deliveries and their outcomes, including replays |
-| `A/queue.sqlite3` and `B/queue.sqlite3` | Separate inbox, destination and journal for each adapter |
+| `report.html` | Searchable per-format delivery journal, sequence and checkpoints |
+| `report.json` | Versions, scenario, UTC timestamps, exit codes, findings, checkpoints and SHA-256 digests |
+| `current.csv` | Latest accepted version and completion code per order |
+| `history.csv` | Each accepted state and the delivery that produced it |
+| `deliveries.csv` | All deliveries, outcomes and reasons, including review items |
+| `destino_A.csv` or `destino_B.csv` | Original four-column destination format |
+| `efeitos_A.csv` or `efeitos_B.csv` | One row per committed closure |
+| `queue.sqlite3` | Local inbox, orders, history and effects |
 
-## Why this design
+The two reports sit at the run root. The other files sit in the `A/` and `B/` subdirectories. Keep generated files out of source control. Run this version in a new directory. It does not migrate databases from older runs.
 
-- **Adapters** convert two structures into the same closure event. Only synthetic final closures are supported.
-- **Inbox** retains every delivery. The worker takes an immediate SQLite write transaction and selects the earliest pending record.
-- **Destination** uses the order ID as the identity for a single final closure. A replay must match its asset, state and version. A changed payload requires review.
-- **Effect journal** records each destination insert through a database trigger. The order, its effect and the delivery outcome commit together. The reconciliation step checks the journal independently of the number of destination rows.
-- **Reconciliation** uses a separate fixture specification. It checks expected records, missing or extra IDs, version and asset assignments, unexpected replays and duplicate effects. The two exports must also agree across formats.
+## Design and review
 
-See [Test protocol and review checklist](docs/TEST_PROTOCOL.md) for the data contract, recovery boundaries and a reproducibility template.
+- The worker reads the oldest pending delivery under an immediate SQLite transaction. A destination insert records one closure and an initial history row. An accepted correction updates the order and adds only a history row. The transaction includes the delivery outcome.
+- The verifier compares per-record values, history and delivery outcomes with a fixed scenario specification. It also checks for duplicate effects and compares all five CSV outputs across adapters. Both formats could agree on a wrong result, as the wrong-asset case illustrates.
+- The [test protocol](docs/TEST_PROTOCOL.md) defines the policy, SQL checks and reproduction record. The [migration checklist](docs/MIGRATION_CHECKLIST.md) covers trial acceptance and uncertain remote results.
 
 ## Scope and limitations
 
-This is a single-host experiment with a single SQLite transaction boundary. It simulates worker loss while the coordinator remains available. It cannot establish exactly-once effects across a remote service, physical delivery, a message broker or an external database. It does not exercise live field equipment, commercial GIS software, production alarms, rollback of a production cutover, throughput, or electric service reliability. No operational data are included.
+This exercise uses one host, a local SQLite transaction and an available coordinator. It tests synthetic closures and completion-code corrections. It excludes reopens, live equipment, remote side effects, commercial GIS integration, production cutover, throughput and electric service reliability. The revision rules are example assumptions that a receiving team would need to validate.
 
-The initial implementation, tests, synthetic fixtures and documentation were generated with AI assistance. The examples are intended for technical inspection, modification and reproduction. No independent deployment or field validation is claimed.
+The implementation, synthetic inputs, tests and documentation were developed with AI assistance. The repository supports technical inspection and reproduction. It makes no claim of independent field validation, deployment or third-party adoption.
